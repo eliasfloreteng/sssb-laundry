@@ -77,10 +77,13 @@ describe("demo object number", () => {
       expect(decodeTimeslotId(late.id)).toEqual({ startAt: late.startAt, endAt: late.endAt });
       expect(late.endAt).toBe("2026-11-05T02:00:00.000+01:00");
 
-      // What has started is no longer bookable, and a session behind you no longer cancellable.
-      for (const t of response.timeslots.filter((t) => Date.parse(t.startAt) <= WEDNESDAY.toMillis())) {
+      // What has ended is no longer bookable, and a session behind you no longer cancellable.
+      for (const t of response.timeslots.filter((t) => Date.parse(t.endAt) <= WEDNESDAY.toMillis())) {
         for (const g of t.groups) expect(g.canBook).toBe(false);
       }
+      // As upstream, a free session keeps its book button while it is under way.
+      const running = at(response.timeslots, "2026-11-04", "08:30");
+      expect(running.groups.find((g) => g.groupId === 901)).toMatchObject({ status: "bookable", canBook: true });
       const yesterday = at(response.timeslots, "2026-11-03", "16:00");
       expect(yesterday.groups[0]).toMatchObject({ status: "own", canCancel: false });
       const tomorrow = at(response.timeslots, "2026-11-05", "18:30");
@@ -140,12 +143,26 @@ describe("demo object number", () => {
     }
   });
 
+  it("books a free session that is already under way, as live does", async () => {
+    const { app, request, week } = await demoServer();
+    try {
+      const running = at((await week()).timeslots, "2026-11-04", "08:30");
+      const booked = (await request("POST", `/timeslots/${running.id}/book`, { groupIds: [901] })).json();
+      expect(booked.results[0].status).toBe("booked");
+      // Held now, but a running session is never handed back.
+      const after = at((await week()).timeslots, "2026-11-04", "08:30");
+      expect(after.groups.find((g) => g.groupId === 901)).toMatchObject({ status: "own", canCancel: false });
+    } finally {
+      await app.close();
+    }
+  });
+
   it("refuses what live refuses", async () => {
     const { app, request, week } = await demoServer();
     try {
       const { timeslots } = await week();
-      const started = at(timeslots, "2026-11-04", "08:30");
-      expect((await request("POST", `/timeslots/${started.id}/book`, { groupIds: [901] })).json().results[0].status).toBe(
+      const ended = at(timeslots, "2026-11-04", "06:00");
+      expect((await request("POST", `/timeslots/${ended.id}/book`, { groupIds: [901] })).json().results[0].status).toBe(
         "not_bookable"
       );
       const behind = at(timeslots, "2026-11-03", "16:00");

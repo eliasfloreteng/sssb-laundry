@@ -314,8 +314,11 @@ class DemoLaundry {
       return { groupId, status: "own", canBook: false, canCancel: !started };
     }
 
+    // As upstream: a free session keeps its book button while it is under way,
+    // and only an ended one is gone.
+    const ended = Date.parse(slot.endAt) <= this.now();
     const free =
-      !started &&
+      !ended &&
       slot.localDate <= this.lastBookableDate() &&
       (state.released.has(`${slot.startAt}#${groupId}`) || !this.takenByOthers(slot, groupId));
     if (!free) return { groupId, status: "unavailable", canBook: false, canCancel: false };

@@ -12,10 +12,11 @@ import Foundation
 /// timeslot it is prepared to book, and an unbook link only for a booking it is
 /// prepared to release. The API mirrors those two as `canBook` / `canCancel`,
 /// and without one it answers `not_bookable` / `NOT_CANCELLABLE` without ever
-/// asking the portal. A timeslot whose start has passed is the same answer one
-/// refresh later: the portal books nothing in the past, and releases no session
-/// that is already running. The app blocks these outright — there is nothing to
-/// send.
+/// asking the portal. A free timeslot that has already started is still the
+/// portal's to judge: it keeps the book button on a session that is under way,
+/// so the app follows the button rather than the clock. A session that is
+/// already running is never released. The app blocks these outright — there
+/// is nothing to send.
 ///
 /// **What SSSB publishes.** The per-room maximum in `LaundryRooms` is a number
 /// off a web page, counted against a week list that may be minutes old and
@@ -61,8 +62,9 @@ enum BookingRules {
 /// Why one group of one timeslot can’t be booked or released right now. `nil`
 /// from `restriction(in:)` means the user may still toggle it.
 enum GroupRestriction: Equatable {
-    /// The timeslot has started. Aptus books nothing in the past, and a session
-    /// that is already running cannot be handed back.
+    /// The timeslot has started: a session that is already running cannot be
+    /// handed back, and a free one is no longer offered once Aptus drops its
+    /// book button.
     case started
     /// Someone else holds it.
     case taken
@@ -97,15 +99,21 @@ extension TimeslotGroup {
     /// does. Everything here is something upstream is certain to refuse; the
     /// per-room session quota is deliberately not part of it.
     func restriction(in timeslot: Timeslot, asOf now: Date = Date()) -> GroupRestriction? {
-        // Someone else's booking is named as such even after the slot has
-        // started: "taken" is the more useful half of a truth where both halves
-        // hold.
-        if status == .unavailable { return .taken }
-        if timeslot.hasStarted(asOf: now) { return .started }
+        let started = timeslot.hasStarted(asOf: now)
         switch status {
-        case .unavailable: return .taken
-        case .bookable: return canBook ? nil : .notBookable
-        case .own: return canCancel ? nil : .notCancellable
+        case .unavailable:
+            // Named as such even after the slot has started: "taken" is the
+            // more useful half of a truth where both halves hold.
+            return .taken
+        case .bookable:
+            // Aptus keeps the book button on a free session that is under
+            // way, and books it. Without the button, "too late" is the truer
+            // reason once the slot has started.
+            if canBook { return nil }
+            return started ? .started : .notBookable
+        case .own:
+            if started { return .started }
+            return canCancel ? nil : .notCancellable
         }
     }
 }

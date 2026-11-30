@@ -6,7 +6,8 @@ import java.time.Instant
  * What Aptus refuses, and what SSSB merely publishes — two kinds of rule, treated
  * differently on purpose. `canBook` / `canCancel` mirror the portal's own book
  * button and unbook link, and the API refuses the action without them, so the app
- * blocks whatever they rule out. The per-room session quota in [LaundryRooms] only
+ * blocks whatever they rule out, and follows the button rather than the clock for a
+ * free session that is already under way. The per-room session quota in [LaundryRooms] only
  * warns: a booking Aptus has already released must never stop the user booking.
  */
 object BookingRules {
@@ -25,7 +26,7 @@ object BookingRules {
 
 /** Why one group of one timeslot can't be booked or released right now. */
 enum class GroupRestriction {
-    /** The timeslot has started: nothing in the past is booked, nothing running released. */
+    /** The timeslot has started: nothing running is released, and a free one has lost its book button. */
     Started,
     /** Someone else holds it. */
     Taken,
@@ -43,13 +44,22 @@ fun Timeslot.hasStarted(now: Instant = Instant.now()): Boolean {
 
 /** What stops this group being booked or released, or `null` when nothing does. */
 fun TimeslotGroup.restriction(timeslot: Timeslot, now: Instant = Instant.now()): GroupRestriction? {
-    // "Taken" is the more useful half of a truth where both halves hold.
-    if (status == GroupStatus.Unavailable) return GroupRestriction.Taken
-    if (timeslot.hasStarted(now)) return GroupRestriction.Started
+    val started = timeslot.hasStarted(now)
     return when (status) {
+        // "Taken" is the more useful half of a truth where both halves hold.
         GroupStatus.Unavailable -> GroupRestriction.Taken
-        GroupStatus.Bookable -> if (canBook) null else GroupRestriction.NotBookable
-        GroupStatus.Own -> if (canCancel) null else GroupRestriction.NotCancellable
+        // Aptus keeps the book button on a free session that is under way, and
+        // books it. Without the button, "too late" is the truer reason once started.
+        GroupStatus.Bookable -> when {
+            canBook -> null
+            started -> GroupRestriction.Started
+            else -> GroupRestriction.NotBookable
+        }
+        GroupStatus.Own -> when {
+            started -> GroupRestriction.Started
+            canCancel -> null
+            else -> GroupRestriction.NotCancellable
+        }
     }
 }
 

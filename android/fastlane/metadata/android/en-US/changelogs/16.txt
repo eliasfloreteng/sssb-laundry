@@ -1,0 +1,1 @@
+You can now book a free time that has already started, as long as Aptus allows it.

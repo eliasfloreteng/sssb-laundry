@@ -368,10 +368,14 @@ class LaundryViewModel(application: Application) : AndroidViewModel(application)
      * Aptus renders its grid long past the last date it will book, so the end
      * of the list looks like a full week with no book button on any slot.
      * Free is the status, not the button: a user at their limit must still page
-     * ahead. Blind to hidden groups — where the list ends is not a display choice.
+     * ahead. A session already under way counts only while Aptus still books it.
+     * Blind to hidden groups — where the list ends is not a display choice.
      */
     private fun isBarren(week: WeekResponse): Boolean = week.timeslots.none { ts ->
-        ts.groups.any { it.status == GroupStatus.Own || (it.status == GroupStatus.Bookable && !ts.hasStarted(now)) }
+        ts.groups.any {
+            it.status == GroupStatus.Own ||
+                (it.status == GroupStatus.Bookable && (it.canBook || !ts.hasStarted(now)))
+        }
     }
 
     /** Two barren weeks running until a usable one has been seen, then one. */

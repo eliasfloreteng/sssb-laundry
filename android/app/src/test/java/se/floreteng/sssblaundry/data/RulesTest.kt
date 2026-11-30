@@ -57,6 +57,31 @@ class BookingRulesTest {
     }
 
     @Test
+    fun aFreeSessionUnderWayIsBookableWhileAptusOffersTheButton() {
+        val group = TimeslotGroup(1, GroupStatus.Bookable, canBook = true, canCancel = false)
+        val ts = slot("2026-10-31T11:00:00Z", groups = arrayOf(group))
+        assertNull(group.restriction(ts, now))
+        assertEquals(listOf(group), ts.actionableGroups(emptySet(), now))
+        // Too late to wait for, though: nobody else's booking is in the way.
+        assertFalse(group.canCallDibs(ts, now))
+    }
+
+    @Test
+    fun aFreeSessionUnderWayWithoutTheButtonIsTooLate() {
+        val group = TimeslotGroup(1, GroupStatus.Bookable, canBook = false, canCancel = false)
+        val ts = slot("2026-10-31T11:00:00Z", groups = arrayOf(group))
+        assertEquals(GroupRestriction.Started, group.restriction(ts, now))
+        assertFalse(group.canCallDibs(ts, now))
+    }
+
+    @Test
+    fun aRunningSessionOfYourOwnIsNeverReleased() {
+        val group = TimeslotGroup(1, GroupStatus.Own, canBook = false, canCancel = true)
+        val ts = slot("2026-10-31T11:00:00Z", groups = arrayOf(group))
+        assertEquals(GroupRestriction.Started, group.restriction(ts, now))
+    }
+
+    @Test
     fun aFreeGroupPastTheLimitCanBeLinedUpFor() {
         val group = TimeslotGroup(1, GroupStatus.Bookable, canBook = false, canCancel = false)
         val ts = slot("2026-11-01T06:00:00.000Z", groups = arrayOf(group))

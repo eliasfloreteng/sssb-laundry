@@ -30,7 +30,8 @@ export interface ApnsConfig {
 }
 
 export type ApnsOutcome =
-  | { kind: "sent" }
+  /** `environment` is set when the token only worked in the other one. */
+  | { kind: "sent"; environment?: PushEnvironment }
   /** The device token is dead — delete it rather than retrying. */
   | { kind: "unregistered"; reason: string }
   | { kind: "failed"; status: number; reason: string; retryable: boolean };
@@ -73,6 +74,21 @@ export class ApnsClient {
   }
 
   async send(request: ApnsRequest): Promise<ApnsOutcome> {
+    const outcome = await this.attemptWithFreshToken(request);
+    // The app can only guess its environment from how it was compiled, and a
+    // release build signed for development — installed straight from Xcode —
+    // holds a sandbox token while calling itself production. APNs answers a
+    // token sent to the wrong host with BadDeviceToken, so try the other host
+    // before writing the device off.
+    if (outcome.kind === "unregistered" && outcome.reason === "BadDeviceToken") {
+      const environment = request.environment === "production" ? "sandbox" : "production";
+      const retry = await this.attemptWithFreshToken({ ...request, environment });
+      if (retry.kind === "sent") return { kind: "sent", environment };
+    }
+    return outcome;
+  }
+
+  private async attemptWithFreshToken(request: ApnsRequest): Promise<ApnsOutcome> {
     const outcome = await this.attempt(request);
     // A provider token can expire between minting and use; one forced refresh
     // is enough to tell that apart from a genuinely bad configuration.

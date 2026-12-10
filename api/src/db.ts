@@ -232,6 +232,10 @@ export class Store {
       });
   }
 
+  setDeviceEnvironment(token: string, environment: PushEnvironment): void {
+    this.db.query("UPDATE devices SET environment = ? WHERE token = ?").run(environment, token);
+  }
+
   deleteDevice(token: string): void {
     this.db.query("DELETE FROM devices WHERE token = ?").run(token);
   }

@@ -253,7 +253,11 @@ timer-free so tests can call it directly.
 - Sent outbox rows are kept until the timeslot ends, because they are the record of what
   there is to retract. `pruneExpiredBookings` drops them with the booking.
 - Object ids and device tokens are never logged — hash with `hashObjectId()`.
-- `410` / `BadDeviceToken` / `Unregistered` deletes the device row. Never retry those.
+- `410` / `BadDeviceToken` / `Unregistered` deletes the device row. Never retry those —
+  except that `BadDeviceToken` is first tried once in the other APNs environment. The app
+  picks `sandbox` or `production` from `#if DEBUG`, but the token follows the signing: a
+  release build installed from Xcode holds a sandbox token while calling itself
+  production. When the other host takes it, the device row's `environment` is corrected.
 - **Android gets data messages, not finished text.** `buildFcmData` sends the booking —
   kind, ISO start and end, machines, the alert offset — and the app picks the wording and
   formats the times in the phone's language, which is what the localization keys do on

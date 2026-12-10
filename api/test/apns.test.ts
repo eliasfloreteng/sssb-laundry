@@ -43,6 +43,42 @@ describe("apns provider token", () => {
   });
 });
 
+describe("apns environment fallback", () => {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+
+  /** A client whose wire attempts answer per environment instead of reaching Apple. */
+  function client(working: string[]): { client: ApnsClient; tried: string[] } {
+    const apns = new ApnsClient({ keyId: "K", teamId: "T", topic: "se.floreteng.SSSBLaundry", privateKey });
+    const tried: string[] = [];
+    (apns as unknown as { attempt: (r: { environment: string }) => Promise<unknown> }).attempt = async (r) => {
+      tried.push(r.environment);
+      return working.includes(r.environment)
+        ? { kind: "sent" }
+        : { kind: "unregistered", reason: "BadDeviceToken" };
+    };
+    return { client: apns, tried };
+  }
+
+  const request = { token: "a".repeat(64), environment: "production" as const, payload: {} };
+
+  it("delivers a sandbox token that called itself production, and says so", async () => {
+    const { client: apns, tried } = client(["sandbox"]);
+    expect(await apns.send(request)).toEqual({ kind: "sent", environment: "sandbox" });
+    expect(tried).toEqual(["production", "sandbox"]);
+  });
+
+  it("leaves a token that works where it said it would alone", async () => {
+    const { client: apns, tried } = client(["production"]);
+    expect(await apns.send(request)).toEqual({ kind: "sent" });
+    expect(tried).toEqual(["production"]);
+  });
+
+  it("writes a token off once neither environment takes it", async () => {
+    const { client: apns } = client([]);
+    expect(await apns.send(request)).toEqual({ kind: "unregistered", reason: "BadDeviceToken" });
+  });
+});
+
 describe("apns config", () => {
   it("returns null when the key is not configured", () => {
     const saved = { ...process.env };

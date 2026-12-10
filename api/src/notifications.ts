@@ -462,6 +462,13 @@ export class PushService {
     const outcome = await this.send(row);
 
     if (outcome.kind === "sent") {
+      if (outcome.environment && outcome.environment !== row.environment) {
+        this.logger?.info?.(
+          { from: row.environment, to: outcome.environment },
+          "Device token belongs to the other APNs environment, correcting it"
+        );
+        this.store.setDeviceEnvironment(row.token, outcome.environment);
+      }
       this.store.markSent(row.id);
       return;
     }

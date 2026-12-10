@@ -421,6 +421,33 @@ describe("sending", () => {
   });
 });
 
+describe("environment correction", () => {
+  it("remembers the environment a token was actually delivered in", async () => {
+    const store = memoryStore();
+    const slot = futureSlot();
+    store.upsertDevice({
+      token: TOKEN_A, objectId: "obj", environment: "production", enabled: true,
+      alertMinutes: 0, secondAlertMinutes: null
+    });
+    store.enqueue({
+      token: TOKEN_A, kind: "reminder", objectId: "obj",
+      startAt: slot.startAt, endAt: slot.endAt, groupIds: [162],
+      labels: { machines: ["Grupp 1"], location: "Domus", dayLabel: "Mon 4 May", startTime: "07:00", endTime: "10:00" },
+      offsetMinutes: 5, fireAt: 1
+    });
+    const apns = {
+      send: async () => ({ kind: "sent" as const, environment: "sandbox" as const }),
+      close: () => {}
+    } as unknown as ApnsClient;
+    const push = new PushService({ store, aptus: {} as AptusClient, apns });
+
+    await push.sendDue();
+
+    expect(store.dueNotifications()).toHaveLength(0);
+    expect(store.getDevice(TOKEN_A)?.environment).toBe("sandbox");
+  });
+});
+
 describe("android", () => {
   const FCM_TOKEN = "f".repeat(20) + ":APA91b" + "x".repeat(140);
   const labels = { machines: ["Grupp 1", "Grupp 2"], location: "Domus", dayLabel: "Mon 4 May", startTime: "07:00", endTime: "10:00" };

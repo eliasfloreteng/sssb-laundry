@@ -242,8 +242,7 @@ export class PushService {
   }
 
   async pollObject(objectId: string): Promise<void> {
-    const devices = this.store.devicesForObject(objectId);
-    if (devices.length === 0) return;
+    if (this.store.devicesForObject(objectId).length === 0) return;
 
     let owned: OwnedSlot[];
     try {
@@ -257,6 +256,12 @@ export class PushService {
       );
       return;
     }
+
+    // Read after the scrape, not before: the sender may have dropped a token
+    // APNs rejected while it ran, and queueing for a deleted device fails the
+    // outbox's foreign key — an unhandled rejection that takes the server down.
+    const devices = this.store.devicesForObject(objectId);
+    if (devices.length === 0) return;
 
     const isFirstPoll = this.store.markPolled(objectId);
     const known = this.store.knownBookings(objectId);

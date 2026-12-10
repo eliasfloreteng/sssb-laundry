@@ -307,6 +307,29 @@ describe("polling", () => {
     expect(store.dueNotifications(2 ** 31).length).toBeGreaterThan(0);
   });
 
+  it("survives a device being dropped while the upstream fetch is in flight", async () => {
+    const store = memoryStore();
+    const slot = futureSlot();
+    for (const token of [TOKEN_A, TOKEN_B]) {
+      store.upsertDevice({
+        token, objectId: "obj", environment: "sandbox", enabled: true,
+        alertMinutes: 10, secondAlertMinutes: null
+      });
+    }
+    // The sender drops a token APNs rejected while the scrape is running.
+    const aptus = {
+      listTimeslots: async () => {
+        store.deleteDevice(TOKEN_B);
+        return week({ fromDate: "2026-05-04", toDate: "2026-05-10", ...slot, ownGroups: [162] });
+      }
+    } as unknown as AptusClient;
+    const push = new PushService({ store, aptus, apns: null, pollWeeks: 1 });
+
+    await push.pollObject("obj");
+
+    expect(store.dueNotifications(2 ** 31).map((d) => d.token)).toEqual([TOKEN_A]);
+  });
+
   it("drops a booking and its pending reminders once it disappears", async () => {
     const store = memoryStore();
     const slot = futureSlot();

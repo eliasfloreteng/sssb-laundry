@@ -65,12 +65,15 @@ export function loadApnsConfig(): ApnsConfig | null {
 export class ApnsClient {
   private readonly config: ApnsConfig;
   private readonly logger?: LoggerLike;
+  private readonly hosts: Record<PushEnvironment, string>;
   private readonly sessions = new Map<PushEnvironment, ClientHttp2Session>();
   private cachedToken?: { value: string; issuedAt: number };
 
-  constructor(config: ApnsConfig, logger?: LoggerLike) {
+  /** `hosts` is for tests, which stand in for Apple. */
+  constructor(config: ApnsConfig, logger?: LoggerLike, hosts = HOSTS) {
     this.config = config;
     this.logger = logger;
+    this.hosts = hosts;
   }
 
   async send(request: ApnsRequest): Promise<ApnsOutcome> {
@@ -84,6 +87,9 @@ export class ApnsClient {
       const environment = request.environment === "production" ? "sandbox" : "production";
       const retry = await this.attemptWithFreshToken({ ...request, environment });
       if (retry.kind === "sent") return { kind: "sent", environment };
+      // Only an answer from Apple condemns a token. When the other host could
+      // not be asked, the push stays queued and the device stays registered.
+      if (retry.kind === "failed") return retry;
     }
     return outcome;
   }
@@ -104,7 +110,19 @@ export class ApnsClient {
     this.sessions.clear();
   }
 
+  /**
+   * Days can pass between pushes, and a connection that died in the meantime
+   * only shows it when written to. So a push that got no answer over a reused
+   * connection is sent once more over a new one.
+   */
   private async attempt(request: ApnsRequest): Promise<ApnsOutcome> {
+    const reused = this.openSession(request.environment) !== undefined;
+    const outcome = await this.post(request);
+    if (!reused || outcome.kind !== "failed" || outcome.status !== 0) return outcome;
+    return this.post(request);
+  }
+
+  private async post(request: ApnsRequest): Promise<ApnsOutcome> {
     let session: ClientHttp2Session;
     try {
       session = this.session(request.environment);
@@ -134,12 +152,17 @@ export class ApnsClient {
         resolve(outcome);
       };
 
+      /** No answer at all: the connection is no good, so the next send opens another. */
+      const unanswered = (reason: string) => {
+        if (settled) return;
+        if (this.sessions.get(request.environment) === session) this.sessions.delete(request.environment);
+        finish({ kind: "failed", status: 0, reason, retryable: true });
+        session.destroy();
+      };
+
       const stream = session.request(headers);
       stream.setEncoding("utf8");
-      stream.setTimeout(15_000, () => {
-        stream.close();
-        finish({ kind: "failed", status: 0, reason: "Timeout", retryable: true });
-      });
+      stream.setTimeout(15_000, () => unanswered("Timeout"));
 
       let status = 0;
       let raw = "";
@@ -149,23 +172,28 @@ export class ApnsClient {
       stream.on("data", (chunk: string) => {
         raw += chunk;
       });
-      stream.on("error", (error) => {
-        finish({ kind: "failed", status: 0, reason: describe(error), retryable: true });
-      });
+      stream.on("error", (error) => unanswered(describe(error)));
       stream.on("end", () => {
-        finish(classify(status, raw));
+        if (status === 0) unanswered("Connection closed");
+        else finish(classify(status, raw));
       });
+      stream.on("close", () => unanswered("Connection closed"));
 
       stream.end(body);
     });
   }
 
+  private openSession(environment: PushEnvironment): ClientHttp2Session | undefined {
+    const existing = this.sessions.get(environment);
+    return existing && !existing.closed && !existing.destroyed ? existing : undefined;
+  }
+
   /** One long-lived connection per environment; dropped on error so the next send reconnects. */
   private session(environment: PushEnvironment): ClientHttp2Session {
-    const existing = this.sessions.get(environment);
-    if (existing && !existing.closed && !existing.destroyed) return existing;
+    const existing = this.openSession(environment);
+    if (existing) return existing;
 
-    const session = connect(HOSTS[environment]);
+    const session = connect(this.hosts[environment]);
     const forget = () => {
       if (this.sessions.get(environment) === session) this.sessions.delete(environment);
     };

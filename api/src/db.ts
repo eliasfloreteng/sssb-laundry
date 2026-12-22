@@ -205,6 +205,9 @@ export class Store {
 
   upsertDevice(device: DeviceRow): void {
     const now = nowSeconds();
+    // `environment` is left alone on a known token: a token never changes
+    // environment, and the app repeats its own guess on every launch, which
+    // would undo what `setDeviceEnvironment` learned from APNs.
     this.db
       .query(
         `INSERT INTO devices (token, object_id, platform, environment, enabled, alert_minutes, second_alert_minutes, push_version, created_at, updated_at)
@@ -212,7 +215,6 @@ export class Store {
          ON CONFLICT(token) DO UPDATE SET
            object_id            = excluded.object_id,
            platform             = excluded.platform,
-           environment          = excluded.environment,
            enabled              = excluded.enabled,
            alert_minutes        = excluded.alert_minutes,
            second_alert_minutes = excluded.second_alert_minutes,

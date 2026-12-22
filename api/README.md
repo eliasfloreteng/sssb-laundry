@@ -257,7 +257,11 @@ timer-free so tests can call it directly.
   except that `BadDeviceToken` is first tried once in the other APNs environment. The app
   picks `sandbox` or `production` from `#if DEBUG`, but the token follows the signing: a
   release build installed from Xcode holds a sandbox token while calling itself
-  production. When the other host takes it, the device row's `environment` is corrected.
+  production. When the other host takes it, the device row's `environment` is corrected,
+  and later registrations of that token don't change it back.
+- **Only an answer from APNs deletes a device, never a network error.** A connection idle
+  for days is often dead without either end saying so. A push that gets no answer over a
+  reused connection is sent again over a new one, and failing that it stays queued.
 - **Android gets data messages, not finished text.** `buildFcmData` sends the booking —
   kind, ISO start and end, machines, the alert offset — and the app picks the wording and
   formats the times in the phone's language, which is what the localization keys do on

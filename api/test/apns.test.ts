@@ -1,6 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { createPrivateKey, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http2";
+import type { AddressInfo } from "node:net";
 import { ApnsClient, loadApnsConfig } from "../src/apns.js";
 
 /** Reaches the private token minter without exporting it from the module. */
@@ -76,6 +78,55 @@ describe("apns environment fallback", () => {
   it("writes a token off once neither environment takes it", async () => {
     const { client: apns } = client([]);
     expect(await apns.send(request)).toEqual({ kind: "unregistered", reason: "BadDeviceToken" });
+  });
+});
+
+describe("apns connections", () => {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const cleanups: (() => void)[] = [];
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
+  });
+
+  /** A stand-in for one of Apple's hosts. `reply` returns null to drop the connection instead. */
+  async function host(reply: (request: number) => { status: number; reason?: string } | null): Promise<string> {
+    const server = createServer();
+    let requests = 0;
+    server.on("sessionError", () => {});
+    server.on("stream", (stream) => {
+      stream.on("error", () => {});
+      const answer = reply(++requests);
+      if (!answer) {
+        stream.session?.destroy();
+        return;
+      }
+      stream.respond({ ":status": answer.status });
+      stream.end(answer.reason ? JSON.stringify({ reason: answer.reason }) : "");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => server.close());
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  function client(hosts: { production: string; sandbox: string }): ApnsClient {
+    const apns = new ApnsClient({ keyId: "K", teamId: "T", topic: "topic", privateKey }, undefined, hosts);
+    cleanups.push(() => apns.close());
+    return apns;
+  }
+
+  const badToken = () => ({ status: 400, reason: "BadDeviceToken" });
+  const request = { token: "a".repeat(64), environment: "production" as const, payload: {} };
+
+  it("sends again over a new connection when the idle one turns out dead", async () => {
+    const sandbox = await host((n) => (n === 2 ? null : { status: 200 }));
+    const apns = client({ production: await host(badToken), sandbox });
+    expect(await apns.send(request)).toEqual({ kind: "sent", environment: "sandbox" });
+    expect(await apns.send(request)).toEqual({ kind: "sent", environment: "sandbox" });
+  });
+
+  it("keeps a token when the other environment could not be asked", async () => {
+    const apns = client({ production: await host(badToken), sandbox: await host(() => null) });
+    expect(await apns.send(request)).toMatchObject({ kind: "failed", status: 0, retryable: true });
   });
 });
 

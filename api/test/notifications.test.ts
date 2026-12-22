@@ -445,6 +445,13 @@ describe("environment correction", () => {
 
     expect(store.dueNotifications()).toHaveLength(0);
     expect(store.getDevice(TOKEN_A)?.environment).toBe("sandbox");
+
+    // The app repeats its wrong guess on every launch.
+    push.registerDevice({
+      token: TOKEN_A, objectId: "obj", environment: "production", enabled: true,
+      alertMinutes: 15, secondAlertMinutes: null
+    });
+    expect(store.getDevice(TOKEN_A)).toMatchObject({ environment: "sandbox", alertMinutes: 15 });
   });
 });
 

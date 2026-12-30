@@ -25,13 +25,20 @@ const GRACE_OPENS_SECONDS = 14 * 60 + 30;
 const GRACE_CLOSES_SECONDS = 20 * 60;
 const GRACE_TICK_MS = 20_000;
 
+/**
+ * How long a refusal at the session limit is taken as still true while the
+ * object id's bookings look unchanged. Finding out costs Aptus a real booking
+ * attempt, which is too much to repeat every poll for weeks.
+ */
+const LIMIT_RETRY_SECONDS = 15 * 60;
+
 const BOOKED = new Set(["booked", "already_booked"]);
 const CANCELLED = new Set(["cancelled", "not_booked"]);
 
 /** The part of the Aptus client dibs needs — reading a week, booking, and giving a booking up for a better one. */
 export type DibsAptus = Pick<AptusClient, "listTimeslots" | "bookTimeslot" | "cancelTimeslot">;
 
-/** How one attempt at booking a freed group went. */
+/** How one attempt at booking a freed group went. `refused` is the session limit and nothing else. */
 type Attempt = "booked" | "refused" | "failed";
 
 export interface DibsServiceOptions {
@@ -65,6 +72,8 @@ export class DibsService {
    * rebook the same booking over and over. Cleared when the order changes.
    */
   private readonly swapFailed = new Set<string>();
+  /** `objectId#startAt` of dibs refused at the session limit: when, and the sessions held ahead at the time. */
+  private readonly limitRefusals = new Map<string, { at: number; ahead: string }>();
 
   constructor(options: DibsServiceOptions) {
     this.store = options.store;
@@ -92,8 +101,9 @@ export class DibsService {
    * Queues this object id on groups of a timeslot it cannot book yet: one
    * somebody else holds, or one that is free but past the caller's session
    * limit — booked for them once a session of theirs starts or is cancelled.
-   * A group the caller could book right now should just be booked, and a
-   * started one has nothing left to wait for.
+   * Aptus only tells the limit by refusing a booking, so a free group is tried
+   * first: it is either booked on the spot, or known to be worth waiting for.
+   * A started slot has nothing left to wait for.
    */
   async call(
     objectId: string,
@@ -121,14 +131,11 @@ export class DibsService {
           message: `Group ${groupId} is not part of this timeslot`
         });
       }
-      // Read as the caller: no book button on a free group is their own
-      // session limit. Past the booking window Aptus shows slots as taken.
-      const waitable = group.status === "unavailable" || (group.status === "bookable" && !group.canBook);
-      if (!waitable) {
+      if (group.status === "own") {
         throw new AppError({
           statusCode: 409,
           code: "NOT_TAKEN",
-          message: group.status === "own" ? "You already hold this timeslot" : "The timeslot is free — book it instead",
+          message: "You already hold this timeslot",
           details: { groupId, status: group.status }
         });
       }
@@ -144,16 +151,43 @@ export class DibsService {
       });
     }
 
+    const free = groupIds.filter((id) => timeslot.groups.some((g) => g.groupId === id && g.canBook));
+    const booked = await this.bookFree(objectId, timeslot, free, originToken, requestId);
+    const waiting = groupIds.filter((id) => !booked.includes(id));
+    if (waiting.length === 0) return this.store.dibsForObject(objectId).filter((d) => d.startAt === startAt);
+
     this.store.transaction(() => {
-      for (const groupId of groupIds) {
+      for (const groupId of waiting) {
         this.store.insertDibs({ objectId, startAt, endAt, groupId, originToken });
       }
       // Wanted least until the user says otherwise, so a new dibs never costs
       // a booking they have not ranked below it.
       this.store.appendPriority(objectId, startAt, endAt);
     });
-    this.logger?.info?.({ objectKey: hashObjectId(objectId), startAt, groupIds }, "Dibs called");
+    this.logger?.info?.({ objectKey: hashObjectId(objectId), startAt, groupIds: waiting }, "Dibs called");
     return this.store.dibsForObject(objectId).filter((d) => d.startAt === startAt);
+  }
+
+  /** Books what Aptus lets the caller have right now. Resolves to the groups that went through. */
+  private async bookFree(
+    objectId: string,
+    timeslot: { id: string; startAt: string; endAt: string },
+    groupIds: number[],
+    originToken: string | null,
+    requestId?: string
+  ): Promise<number[]> {
+    if (groupIds.length === 0) return [];
+    const response = await this.aptus.bookTimeslot(objectId, timeslot.id, groupIds, requestId);
+    const booked = response.results.filter((r) => BOOKED.has(r.status)).map((r) => r.groupId);
+    if (booked.length > 0) {
+      for (const groupId of booked) this.store.deleteDibs(objectId, timeslot.startAt, groupId);
+      this.push.onBooked(objectId, timeslot.startAt, timeslot.endAt, booked, originToken);
+      this.logger?.info?.(
+        { objectKey: hashObjectId(objectId), startAt: timeslot.startAt, groupIds: booked },
+        "Dibs called on a slot the caller could book, booked it"
+      );
+    }
+    return booked;
   }
 
   drop(objectId: string, timeslotId: string, groupIds: number[]): void {
@@ -189,6 +223,9 @@ export class DibsService {
     // A new order is a new question: every swap gets its chance again.
     for (const key of this.swapFailed) {
       if (key.startsWith(`${objectId}#`)) this.swapFailed.delete(key);
+    }
+    for (const key of this.limitRefusals.keys()) {
+      if (key.startsWith(`${objectId}#`)) this.limitRefusals.delete(key);
     }
   }
 
@@ -249,34 +286,41 @@ export class DibsService {
       });
       if (due.length === 0) return;
 
-      const byWeek = new Map<string, DibsRow[]>();
-      for (const dibs of due) {
-        const key = weekKey(dibs.startAt);
-        const list = byWeek.get(key);
-        if (list) list.push(dibs);
-        else byWeek.set(key, [dibs]);
+      // Most wanted first: when a session frees up, several dibs on free slots
+      // compete for it, and the first one tried takes it.
+      const ranks = new Map<string, number>();
+      for (const objectId of new Set(due.map((d) => d.objectId))) {
+        this.store.priorityForObject(objectId).forEach((p, index) => ranks.set(`${objectId}#${p.startAt}`, index));
       }
+      const rankOf = (d: DibsRow) => ranks.get(`${d.objectId}#${d.startAt}`) ?? PRIORITY_LIMIT;
+      due.sort((a, b) => rankOf(a) - rankOf(b) || a.id - b.id);
 
-      for (const rows of byWeek.values()) await this.checkWeek(rows);
+      await this.check(due);
     });
   }
 
-  private async checkWeek(rows: DibsRow[]): Promise<void> {
-    // Anyone in line can read the week; the first one is as good as any.
-    const viewer = rows[0]!;
-    let week: TimeslotsResponse;
-    try {
-      week = await this.aptus.listTimeslots(viewer.objectId, localDate(viewer.startAt));
-    } catch (error) {
-      this.logger?.warn?.(
-        { objectKey: hashObjectId(viewer.objectId), err: describe(error) },
-        "Dibs poll failed, trying again next tick"
-      );
-      return;
+  private async check(rows: DibsRow[]): Promise<void> {
+    // Anyone in line can read a week; the first one is as good as any.
+    const weeks = new Map<string, { viewer: DibsRow; week: TimeslotsResponse | null }>();
+    for (const viewer of rows) {
+      const key = weekKey(viewer.startAt);
+      if (weeks.has(key)) continue;
+      let week: TimeslotsResponse | null = null;
+      try {
+        week = await this.aptus.listTimeslots(viewer.objectId, localDate(viewer.startAt));
+      } catch (error) {
+        this.logger?.warn?.(
+          { objectKey: hashObjectId(viewer.objectId), err: describe(error) },
+          "Dibs poll failed, trying again next tick"
+        );
+      }
+      weeks.set(key, { viewer, week });
     }
 
     const seen = new Set<string>();
     for (const dibs of rows) {
+      const { viewer, week } = weeks.get(weekKey(dibs.startAt))!;
+      if (!week) continue;
       const key = `${dibs.startAt}#${dibs.groupId}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -290,8 +334,7 @@ export class DibsService {
         this.store.deleteDibs(viewer.objectId, dibs.startAt, dibs.groupId);
         continue;
       }
-      // Free is the class, not the button: a viewer at their session limit
-      // gets no book button on a slot that is free for everyone else in line.
+      // Free is the class, not the button, which is the viewer's own.
       if (group.status !== "bookable") continue;
 
       if (isStarted(dibs.startAt)) {
@@ -321,6 +364,7 @@ export class DibsService {
     const timeslotId = encodeTimeslotId(startAt, endAt);
     for (const dibs of this.store.dibsQueue(startAt, groupId)) {
       const objectKey = hashObjectId(dibs.objectId);
+      if (!isStarted(startAt) && this.stillAtLimit(dibs)) continue;
       let replaced: { startAt: string } | undefined;
       let attempt = await this.book(dibs.objectId, timeslotId, groupId);
       // A started slot is not a future session, so the quota is not what
@@ -333,9 +377,13 @@ export class DibsService {
         }
       }
       if (attempt !== "booked") {
+        if (attempt === "refused") {
+          this.limitRefusals.set(slotKey(dibs), { at: nowSeconds(), ahead: this.sessionsAhead(dibs.objectId) });
+        }
         this.logger?.info?.({ objectKey, startAt, groupId, attempt }, "Dibs passed over");
         continue;
       }
+      this.limitRefusals.delete(slotKey(dibs));
 
       this.store.deleteDibsForSlot(startAt, groupId);
       this.logger?.info?.({ objectKey, startAt, groupId, swapped: Boolean(replaced) }, "Dibs came through");
@@ -355,9 +403,9 @@ export class DibsService {
       const response = await this.aptus.bookTimeslot(objectId, timeslotId, [groupId]);
       const result = response.results[0];
       if (result && BOOKED.has(result.status)) return "booked";
-      // No book button for this viewer on a slot that is free for everyone:
-      // the session limit, nearly always.
-      return result?.status === "not_bookable" ? "refused" : "failed";
+      // `not_bookable` is somebody else getting there first, not the limit:
+      // giving a booking up for that would cancel it for nothing.
+      return result?.error?.code === "BOOKING_LIMIT" ? "refused" : "failed";
     } catch (error) {
       this.logger?.warn?.(
         { objectKey: hashObjectId(objectId), timeslotId, groupId, err: describe(error) },
@@ -365,6 +413,19 @@ export class DibsService {
       );
       return "failed";
     }
+  }
+
+  /** Whether the session limit that refused this dibs last time surely still does. */
+  private stillAtLimit(dibs: DibsRow): boolean {
+    const refusal = this.limitRefusals.get(slotKey(dibs));
+    if (!refusal) return false;
+    return nowSeconds() - refusal.at < LIMIT_RETRY_SECONDS && refusal.ahead === this.sessionsAhead(dibs.objectId);
+  }
+
+  /** The sessions ahead an object id holds, as one comparable string. A start or a cancellation changes it. */
+  private sessionsAhead(objectId: string): string {
+    const starts = this.store.knownBookings(objectId).map((b) => b.startAt);
+    return [...new Set(starts)].filter((startAt) => !isStarted(startAt)).sort().join(" ");
   }
 
   /**
@@ -376,7 +437,7 @@ export class DibsService {
    */
   private async swap(dibs: DibsRow, timeslotId: string, groupId: number): Promise<{ startAt: string } | null> {
     const objectKey = hashObjectId(dibs.objectId);
-    const failedKey = `${dibs.objectId}#${dibs.startAt}`;
+    const failedKey = slotKey(dibs);
     if (this.swapFailed.has(failedKey)) return null;
     const ranking = this.store.priorityForObject(dibs.objectId);
     const rank = ranking.findIndex((p) => p.startAt === dibs.startAt);
@@ -464,6 +525,10 @@ export class DibsService {
     this.chain = run;
     return run;
   }
+}
+
+function slotKey(dibs: DibsRow): string {
+  return `${dibs.objectId}#${dibs.startAt}`;
 }
 
 function isStarted(startAt: string): boolean {

@@ -128,6 +128,10 @@ final class LaundryStore {
     /// keep counting bookings the browsing list no longer shows.
     private var ownBookingsByWeek: [String: [HeldBooking]] = [:]
 
+    /// The sessions the user held ahead when Aptus last refused a booking for
+    /// being one too many, until something is booked or cancelled.
+    private var limitRefusedWith: Set<Date>?
+
     /// Bumped whenever the list is re-anchored, so a page request that was
     /// already in flight cannot append its week to the list that replaced it.
     private var generation = 0
@@ -347,17 +351,36 @@ final class LaundryStore {
     /// was opened with.
     func timeslot(id: String) -> Timeslot? {
         for week in weeks {
-            if let match = week.timeslots.first(where: { $0.id == id }) { return match }
+            if let match = week.timeslots.first(where: { $0.id == id }) {
+                return isAtSessionLimit ? match.markedPastLimit() : match
+            }
         }
         return nil
     }
 
+    /// See `BookingRules.isAtSessionLimit`. A dibs on a free timeslot counts as
+    /// a refusal: the server only keeps one after Aptus turned the booking down.
+    private var isAtSessionLimit: Bool {
+        let now = Date()
+        let waitsOnFree = weeks.contains { week in
+            week.timeslots.contains { timeslot in
+                timeslot.groups.contains { $0.status == .bookable && $0.hasDibs } && !timeslot.hasStarted(asOf: now)
+            }
+        }
+        return waitsOnFree || BookingRules.isAtSessionLimit(
+            ahead: Set(futureSessions.map(\.start)),
+            maximum: LaundryRooms.maxFutureBookings,
+            refusedWith: limitRefusedWith
+        )
+    }
+
     var timeslotsByDay: [(date: String, slots: [Timeslot])] {
         let now = Date()
+        let atLimit = isAtSessionLimit
         var grouped: [String: [Timeslot]] = [:]
         for week in weeks {
             for timeslot in week.timeslots where Self.belongsInList(timeslot, from: anchorDate, today: today, now: now) {
-                grouped[timeslot.localDate, default: []].append(timeslot)
+                grouped[timeslot.localDate, default: []].append(atLimit ? timeslot.markedPastLimit(asOf: now) : timeslot)
             }
         }
         return grouped.keys.sorted().map { date in
@@ -481,6 +504,11 @@ final class LaundryStore {
             }
         } else {
             await refreshWeekContaining(timeslotId: timeslotId)
+            if results.contains(where: { $0.result.error?.code == "BOOKING_LIMIT" }) {
+                limitRefusedWith = Set(futureSessions.map(\.start))
+            } else if results.contains(where: \.isSuccessful) {
+                limitRefusedWith = nil
+            }
             // Only once nothing is held there any more: cancelling one group of
             // a two-group slot leaves a booking the reminder still describes.
             if let cancelledStart, !heldBookings.contains(where: { $0.timeslotId == timeslotId }) {
@@ -491,7 +519,8 @@ final class LaundryStore {
     }
 
     /// Joins the line for `add` and leaves it for `remove`, then refreshes the
-    /// week so the rows show it. `nil` means the task was cancelled.
+    /// week so the rows show it. A free group the user turns out to have room
+    /// for is booked instead, and comes back as their own. `nil` means the task was cancelled.
     @discardableResult
     func setDibs(timeslotId: String, add: [Int], remove: [Int]) async -> DibsOutcome? {
         do {

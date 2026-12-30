@@ -102,8 +102,8 @@ every app build, including ones already in review, gets it with no change of its
 - **Bookings, cancellations, dibs and their order are kept in memory** and shared by
   everyone signed in with it. It starts with one booking already behind the account
   (yesterday at 16:00, or this morning on a Monday) and one tomorrow evening, and allows
-  two sessions ahead at a time: at the limit, free slots lose `canBook` as they do upstream,
-  which is where dibs come in. A dibs is a place in line (always first) and never books.
+  two sessions ahead at a time: at the limit a booking is refused with `BOOKING_LIMIT`, as
+  upstream, which is where dibs come in. A dibs is a place in line (always first) and never books.
 - **It starts over every day** (Stockholm time), and on every restart.
 - **Feedback is still forwarded**, headed as coming from the demo account.
 - Separators are not required: any object id whose digits are eleven zeros is the demo.
@@ -185,14 +185,18 @@ frees. `GET /timeslots` marks each group the caller waits on with `dibs: true` a
 `dibsQueue`, their place in line (1 is next), and each timeslot they have ranked with
 `priority` (1 is most wanted).
 
-- **Only a group the caller cannot book, that has not started** — taken, or free with no
-  book button for them (their session limit: past the booking window Aptus shows slots as
-  taken, not free). `NOT_TAKEN` for one they could book right now, or already hold;
-  `TOO_LATE` once it has started. At most ten timeslots per object id, `DIBS_LIMIT`; both
-  groups of one timeslot count once, as they do in SSSB's quota.
-- **A free one is retried every poll** until the limit allows it — one of the caller's
-  sessions starts or is cancelled — or someone else books it first. The queue on a free
-  slot only ever holds object ids at their limit, since anyone else is told to book it.
+- **Aptus shows the session limit nowhere.** A user at it still gets a book button on every
+  free slot, and only pressing it says no: "Max antal framtida bokningar överskridet"
+  (checked live 2026-12-30). `/book` reports that as `BOOKING_LIMIT`, and it is the only
+  thing here that counts as the limit.
+- **A free group is tried before it is waited for.** Calling dibs on one books it there and
+  then if the caller has room, and lines them up if not; `groupIds` in the answer are the
+  ones in line. `NOT_TAKEN` for one they already hold; `TOO_LATE` once it has started. At
+  most ten timeslots per object id, `DIBS_LIMIT`; both groups of one timeslot count once,
+  as they do in SSSB's quota.
+- **A free one is retried** once the caller's sessions ahead change — one starts or is
+  cancelled — and every 15 minutes regardless, since each try is a real booking attempt.
+  Of several, the one ranked highest is tried first.
 - **Two ways a slot frees.** Its holder cancels — through this app, `/cancel` hands it
   over on the spot; anywhere else, a poll every `DIBS_POLL_MINUTES` (default 2) catches
   it. Or its holder never tags in and Aptus releases it at start + 15 minutes; from
@@ -202,15 +206,14 @@ frees. `GET /timeslots` marks each group the caller waits on with `dibs: true` a
   free, so the grace window costs a few reads and books nothing if it never is; every
   started slot seen free again is logged as `Dibs: started timeslot seen free again`,
   which is the evidence to keep or drop the window by.
-- **Free is the `bookable` class, not the book button.** One listing per week covers
-  every dibs in it, read as whoever is first in line — and that viewer may be at their
-  session limit, which hides the button on a slot that is free for everybody else.
+- **Free is the `bookable` class, not the book button**, which is the viewer's own. One
+  listing per week covers every dibs in it, read as whoever is first in line.
 - **First come, first served.** The line is the `dibs` row id. One that Aptus refuses —
   at the session limit, usually — is passed over and keeps its place; if nobody gets
   it, the slot was taken again first and everyone waits on.
 - **An order of preference decides what a win may cost.** `PUT /dibs/priority` ranks
   the object id's timeslots, dibs and bookings together, in `dibs_priority`. When a
-  freed slot is refused with `not_bookable` — the session limit, nearly always — the
+  freed slot is refused with `BOOKING_LIMIT`, the
   server cancels the booking ranked lowest *below* that dibs and books the dibs in its
   place. Should the dibs still fail, the booking is booked straight back before anyone
   else in line hears it was free; only after the swap is it handed to their dibs. A swap

@@ -93,7 +93,7 @@ interface DemoState {
  * looks the same on every visit and only fills up as a day comes closer —
  * never the other way round. On top of that sit the demo account's own
  * bookings, the ones it gave up, its dibs and its order of preference.
- * Nothing here ever books anything for real: a dibs stays a place in line.
+ * Nothing here ever books anything for real, and a place in line stays one.
  */
 class DemoLaundry {
   private state: DemoState;
@@ -137,6 +137,9 @@ class DemoLaundry {
       const group = this.groupState(state, slot, groupId);
       if (group.status === "own") return { groupId, status: "already_booked", message: "Timeslot is already booked" };
       if (!group.canBook) return { groupId, status: "not_bookable", message: "Timeslot is not bookable for this group" };
+      if (this.atLimitFor(state, slot)) {
+        return failure(groupId, "BOOKING_LIMIT", "Ett fel har inträffat. Max antal framtida bokningar överskridet.");
+      }
       hold(state, slot.startAt, groupId);
       state.released.delete(`${slot.startAt}#${groupId}`);
       return { groupId, status: "booked", message: "Booked" };
@@ -187,12 +190,11 @@ class DemoLaundry {
         });
       }
       const group = this.groupState(state, slot, groupId);
-      const waitable = group.status === "unavailable" || (group.status === "bookable" && !group.canBook);
-      if (!waitable) {
+      if (group.status === "own") {
         throw new AppError({
           statusCode: 409,
           code: "NOT_TAKEN",
-          message: group.status === "own" ? "You already hold this timeslot" : "The timeslot is free — book it instead",
+          message: "You already hold this timeslot",
           details: { groupId, status: group.status }
         });
       }
@@ -208,7 +210,17 @@ class DemoLaundry {
       });
     }
 
-    for (const groupId of groupIds) {
+    // As live: a free slot the account has room for is booked on the spot.
+    const booked = this.bookTimeslot(timeslotId, groupIds)
+      .results.filter((r) => BOOKED.has(r.status))
+      .map((r) => r.groupId);
+    if (booked.length > 0) {
+      state.dibs = state.dibs.filter((d) => d.startAt !== startAt || !booked.includes(d.groupId));
+    }
+    const waiting = groupIds.filter((id) => !booked.includes(id));
+    if (waiting.length === 0) return state.dibs.filter((d) => d.startAt === startAt);
+
+    for (const groupId of waiting) {
       if (state.dibs.some((d) => d.startAt === startAt && d.groupId === groupId)) continue;
       state.dibs.push({
         id: state.nextDibsId++,
@@ -323,10 +335,14 @@ class DemoLaundry {
       (state.released.has(`${slot.startAt}#${groupId}`) || !this.takenByOthers(slot, groupId));
     if (!free) return { groupId, status: "unavailable", canBook: false, canCancel: false };
 
-    // As upstream: at the limit the slot is still free, but the book button is gone.
-    // A second group of a timeslot already held is the same session.
-    const atLimit = !state.own.has(slot.startAt) && this.sessionsAhead(state) >= DEMO_SESSION_LIMIT;
-    return { groupId, status: "bookable", canBook: !atLimit, canCancel: false };
+    // As upstream: the book button stays at the session limit, and only booking is refused.
+    return { groupId, status: "bookable", canBook: true, canCancel: false };
+  }
+
+  /** Whether a booking here would be one session too many. A second group of a timeslot already held is the same session. */
+  private atLimitFor(state: DemoState, slot: Slot): boolean {
+    if (Date.parse(slot.startAt) <= this.now() || state.own.has(slot.startAt)) return false;
+    return this.sessionsAhead(state) >= DEMO_SESSION_LIMIT;
   }
 
   private sessionsAhead(state: DemoState): number {

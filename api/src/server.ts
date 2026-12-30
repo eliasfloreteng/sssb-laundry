@@ -228,8 +228,9 @@ export function buildServer(args?: {
     return response;
   });
 
-  // Dibs: a place in line for a timeslot somebody else holds, booked by the
-  // server the moment it frees. See `dibs.ts`.
+  // Dibs: a place in line for a timeslot the caller can't book yet, booked by
+  // the server the moment they can. See `dibs.ts`. `groupIds` in the answer are
+  // the ones in line: a free group the caller had room for is booked instead.
   app.post<{ Params: TimeslotParams; Body: ActionBody }>("/timeslots/:timeslotId/dibs", async (request) => {
     const { objectId, backend } = caller(request);
     if (!backend.dibs) throw pushDisabled();

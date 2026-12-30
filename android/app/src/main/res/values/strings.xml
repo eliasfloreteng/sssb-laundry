@@ -164,7 +164,7 @@
     <string name="set_address_footer">Set your address to see SSSB’s rules for your laundry room.</string>
     <string name="dibs">Dibs</string>
     <string name="priority">Priority</string>
-    <string name="dibs_footer">Call dibs on a taken timeslot and it’s booked for you if it frees up. Rank your dibs and bookings to have a booking given up for a dibs you want more. Turning this off leaves every line you’re in.</string>
+    <string name="dibs_footer">Call dibs on a timeslot that’s taken, or a free one past your session limit, and it’s booked for you as soon as it can be. Rank your dibs and bookings to have a booking given up for a dibs you want more. Turning this off leaves every line you’re in.</string>
     <string name="feedback_footer">Something broken, missing or confusing? It goes straight to the developer.</string>
     <string name="street_address">Street address</string>
     <string name="no_rules_shown">No rules shown</string>

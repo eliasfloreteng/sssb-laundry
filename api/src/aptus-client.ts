@@ -290,7 +290,8 @@ export class AptusClient {
       return { groupId, status: "booked", message: after.feedback ?? "Booked" };
     }
 
-    return actionFailure(groupId, "BOOK_FAILED", after.feedback ?? "Booking did not succeed", {
+    const code = isLimitFeedback(after.feedback) ? "BOOKING_LIMIT" : "BOOK_FAILED";
+    return actionFailure(groupId, code, after.feedback ?? "Booking did not succeed", {
       feedback: after.feedback,
       target
     });
@@ -919,6 +920,15 @@ export function parseBookingCalendar(html: string, groupId: number, passDate: st
     week: weekWindowForDate(passDate),
     feedback: parseFeedbackDialog(html) ?? undefined
   };
+}
+
+/**
+ * Aptus's answer to a booking past the session limit: "Ett fel har inträffat.
+ * Max antal framtida bokningar överskridet." It is the only sign of the limit —
+ * a user at it still gets a book button on every free slot.
+ */
+export function isLimitFeedback(feedback: string | undefined): boolean {
+  return /max antal\b.*bokning/i.test(feedback ?? "");
 }
 
 export function parseFeedbackDialog(html: string): string | null {

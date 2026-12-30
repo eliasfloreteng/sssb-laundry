@@ -46,7 +46,7 @@ struct Timeslot: Decodable, Identifiable, Hashable {
     let startTime: String
     let endTime: String
     let spansMidnight: Bool
-    let groups: [TimeslotGroup]
+    var groups: [TimeslotGroup]
     /// Where the user ranks this timeslot among their dibs and bookings, 1
     /// being most wanted. The server leaves it out for one they never ranked.
     var priority: Int? = nil
@@ -61,6 +61,13 @@ struct TimeslotGroup: Decodable, Hashable {
     var dibs: Bool? = nil
     /// Their place in that line, 1 being next.
     var dibsQueue: Int? = nil
+    /// Free, but one session more than the user may hold. Never sent by the
+    /// server: `LaundryStore` sets it, see `BookingRules.isAtSessionLimit`.
+    var pastLimit = false
+
+    private enum CodingKeys: String, CodingKey {
+        case groupId, status, canBook, canCancel, dibs, dibsQueue
+    }
 
     var hasDibs: Bool { dibs == true }
 }

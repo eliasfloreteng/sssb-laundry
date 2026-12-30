@@ -62,6 +62,33 @@ struct BookingRulesTests {
         #expect(group.canCallDibs(in: timeslot, asOf: now))
     }
 
+    @Test func aFreeSlotPastTheLimitCanBeLinedUpDespiteItsButton() {
+        let group = TimeslotGroup(groupId: 1, status: .bookable, canBook: true, canCancel: false)
+        let free = slot(ahead, group)
+        #expect(!group.canCallDibs(in: free, asOf: now))
+        let marked = free.markedPastLimit(asOf: now)
+        #expect(marked.freePastLimitGroups(hidden: [], asOf: now).map(\.groupId) == [1])
+        // Still bookable by the rules, so dibs being off changes nothing.
+        #expect(marked.groups[0].restriction(in: marked, asOf: now) == nil)
+    }
+
+    @Test func theLimitReachesNeitherAHeldNorARunningSlot() {
+        let free = TimeslotGroup(groupId: 1, status: .bookable, canBook: true, canCancel: false)
+        let own = TimeslotGroup(groupId: 2, status: .own, canBook: false, canCancel: true)
+        #expect(!slot(ahead, free, own).markedPastLimit(asOf: now).groups[0].isFreePastLimit)
+        #expect(!slot(underWay, free).markedPastLimit(asOf: now).groups[0].isFreePastLimit)
+    }
+
+    @Test func theLimitIsTheMaximumOrAStandingRefusal() {
+        let a = Date(timeIntervalSince1970: 1), b = Date(timeIntervalSince1970: 2)
+        #expect(BookingRules.isAtSessionLimit(ahead: [a, b], maximum: 2, refusedWith: nil))
+        #expect(!BookingRules.isAtSessionLimit(ahead: [a], maximum: 2, refusedWith: nil))
+        #expect(BookingRules.isAtSessionLimit(ahead: [a, b], maximum: nil, refusedWith: [a]))
+        // One of them started or was cancelled: there is room again.
+        #expect(!BookingRules.isAtSessionLimit(ahead: [b], maximum: nil, refusedWith: [a, b]))
+        #expect(!BookingRules.isAtSessionLimit(ahead: [a, b], maximum: nil, refusedWith: nil))
+    }
+
     @Test func anUnreadableStartNeverBlocksABooking() {
         #expect(!slot("not a date").hasStarted(asOf: now))
     }

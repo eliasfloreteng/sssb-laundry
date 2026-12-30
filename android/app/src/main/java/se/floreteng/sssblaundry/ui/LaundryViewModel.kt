@@ -27,6 +27,7 @@ import se.floreteng.sssblaundry.data.freePastLimitGroups
 import se.floreteng.sssblaundry.data.hasDibs
 import se.floreteng.sssblaundry.data.hasOwnGroup
 import se.floreteng.sssblaundry.data.hasStarted
+import se.floreteng.sssblaundry.data.markedPastLimit
 import se.floreteng.sssblaundry.data.start
 import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
@@ -155,6 +156,12 @@ class LaundryViewModel(application: Application) : AndroidViewModel(application)
      */
     private var ownBookingsByWeek by mutableStateOf<Map<String, List<HeldBooking>>>(emptyMap())
 
+    /**
+     * The sessions held ahead when Aptus last refused a booking for being one
+     * too many, until something is booked or cancelled.
+     */
+    private var limitRefusedWith by mutableStateOf<Set<Instant>?>(null)
+
     /** Bumped on every re-anchor, so a page already in flight can't land on the new list. */
     private var generation = 0
     private var barrenWeeks = 0
@@ -231,15 +238,36 @@ class LaundryViewModel(application: Application) : AndroidViewModel(application)
     // endregion
 
     /** The freshest copy of a timeslot, so an open sheet reflects the refresh. */
-    fun timeslot(id: String): Timeslot? = weeks.firstNotNullOfOrNull { week -> week.timeslots.firstOrNull { it.id == id } }
+    fun timeslot(id: String): Timeslot? = weeks
+        .firstNotNullOfOrNull { week -> week.timeslots.firstOrNull { it.id == id } }
+        ?.let { if (isAtSessionLimit) it.markedPastLimit(now) else it }
+
+    /**
+     * See [BookingRules.isAtSessionLimit]. A dibs on a free timeslot counts as a
+     * refusal: the server only keeps one after Aptus turned the booking down.
+     */
+    private val isAtSessionLimit: Boolean
+        get() = weeks.any { week ->
+            week.timeslots.any { ts ->
+                ts.groups.any { it.status == GroupStatus.Bookable && it.hasDibs } && !ts.hasStarted(now)
+            }
+        } || BookingRules.isAtSessionLimit(
+            ahead = futureSessions().map { it.start }.toSet(),
+            maximum = settings.laundryRoom?.maxFutureBookings,
+            refusedWith = limitRefusedWith,
+        )
 
     private val timeslotsByDay: List<Day>
-        get() = weeks.asSequence()
-            .flatMap { it.timeslots }
-            .filter { belongsInList(it) }
-            .groupBy { it.localDate }
-            .toSortedMap()
-            .map { (date, slots) -> Day(date, slots.sortedBy { it.startAt }) }
+        get() {
+            val atLimit = isAtSessionLimit
+            return weeks.asSequence()
+                .flatMap { it.timeslots }
+                .filter { belongsInList(it) }
+                .map { if (atLimit) it.markedPastLimit(now) else it }
+                .groupBy { it.localDate }
+                .toSortedMap()
+                .map { (date, slots) -> Day(date, slots.sortedBy { it.startAt }) }
+        }
 
     /**
      * The anchor day onwards — plus, on the list that starts today, a booking
@@ -491,11 +519,20 @@ class LaundryViewModel(application: Application) : AndroidViewModel(application)
             if (requestError.isAuthFailure) authFailed = true
         } else {
             refreshWeekContaining(timeslotId)
+            if (results.any { it.result.error?.code == "BOOKING_LIMIT" }) {
+                limitRefusedWith = futureSessions().map { it.start }.toSet()
+            } else if (results.any { it.isSuccessful }) {
+                limitRefusedWith = null
+            }
         }
         return outcome
     }
 
-    /** Joins the line for [add] and leaves it for [remove], then refreshes the week. */
+    /**
+     * Joins the line for [add] and leaves it for [remove], then refreshes the week.
+     * A free group the user turns out to have room for is booked instead, and
+     * comes back as their own.
+     */
     suspend fun setDibs(timeslotId: String, add: List<Int>, remove: List<Int>): DibsOutcome {
         try {
             if (remove.isNotEmpty()) api.dropDibs(timeslotId, remove)

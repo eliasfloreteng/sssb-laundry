@@ -374,7 +374,9 @@ struct WeekView: View {
         let hidden = hiddenGroups
         let actionable = ts.actionableGroups(hidden: hidden)
         let named = ts.groups.filter { !hidden.contains($0.groupId) }.count > 1
-        let bookable = actionable.filter { $0.status == .bookable }
+        // Past the session limit booking would only be refused; dibs, further
+        // down, is what works.
+        let bookable = actionable.filter { $0.status == .bookable && !(dibsEnabled && $0.isFreePastLimit) }
         let cancellable = actionable.filter { $0.status == .own }
 
         // Aptus takes at most two groups in one action, so a pair is the whole

@@ -219,7 +219,8 @@ struct BookingSheet: View {
             .buttonStyle(.borderedProminent)
             .disabled(!hasChanges || submitting || overSlotLimit)
 
-            if feedback == nil, !dibsableIds.isEmpty, dibsIds.isEmpty {
+            // After a refusal too: running into the limit is when dibs is news.
+            if feedback?.kind != .success, !dibsableIds.isEmpty, dibsIds.isEmpty {
                 Group {
                     if dibsableAreFree {
                         Text("At your limit? Call dibs, and it’s booked for you as soon as one of your sessions starts or is cancelled.")
@@ -336,7 +337,7 @@ struct BookingSheet: View {
         selection.subtracting(ownGroupIds)
             .filter { id in
                 guard let group = visibleGroups.first(where: { $0.groupId == id }) else { return false }
-                return group.status == .bookable && group.restriction(in: current) == nil
+                return group.status == .bookable && group.restriction(in: current) == nil && !isDibsable(group)
             }
             .sorted()
     }
@@ -502,7 +503,11 @@ struct BookingSheet: View {
                     return
                 }
                 if !booked {
-                    feedback = dibsFeedback(for: dibs)
+                    // There was room for it after all, so the server booked it.
+                    let nowOwn = dibs.add.filter(ownGroupIds.contains)
+                    feedback = nowOwn.isEmpty
+                        ? dibsFeedback(for: dibs)
+                        : successFeedback(for: (book: nowOwn, cancel: []))
                     return
                 }
             }

@@ -186,6 +186,12 @@ the glyph.
   one refresh later, so the app derives that itself. `GroupRestriction` in
   `BookingRules.swift` is the whole rule; `status` alone is not enough, and the per-room
   session quota is deliberately on the other side of the line — it warns, it never blocks.
+- **`canBook` says nothing about the session limit.** Aptus keeps the button on every free
+  slot and only refuses the booking, so the app works the limit out itself
+  (`BookingRules.isAtSessionLimit`): the room's published maximum, a `BOOKING_LIMIT`
+  refusal that still stands, or a dibs already open on a free slot. With dibs on, a free
+  slot past it is offered as a dibs. Guessing wrong costs nothing, because the server
+  books a free slot there and then when there turns out to be room.
 - **The week list has an anchor, and it is not always today.** Jumping to a date
   throws away the loaded weeks and starts again at that day
   (`LaundryStore.anchorDate`), so held bookings live in `ownBookingsByWeek` rather than
@@ -197,7 +203,7 @@ the glyph.
   with no book button on any of them (checked 2026-08-25: the horizon was 4 Oct, and the
   week after it still came back with 70 timeslots, every group `unavailable`). Paging on
   `timeslots.isEmpty` therefore never stops. `LaundryStore.isBarren` is the real test —
-  nothing held, nothing still to come with a book button — and `reachedEnd` wants two
+  nothing held, nothing still to come that is free — and `reachedEnd` wants two
   barren weeks running until a usable one has been seen, because late on a Sunday every
   slot left in the current week has already started.
 - **Past the window and fully booked are the same bytes.** Both come back

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { parseCategories, parseGroups } from "../src/aptus-client.js";
+import { isLimitFeedback, parseCategories, parseGroups } from "../src/aptus-client.js";
+
+describe("session limit feedback", () => {
+  it("knows Aptus's refusal from its other answers", () => {
+    expect(isLimitFeedback("Ett fel har inträffat. Max antal framtida bokningar överskridet.")).toBe(true);
+    expect(isLimitFeedback("Ditt valda pass måndag 18 januari 02:00-04:00 är bokat.")).toBe(false);
+    expect(isLimitFeedback(undefined)).toBe(false);
+  });
+});
 
 describe("robust parser patterns", () => {
   it("parses categories when LoadLocationGroupDialog includes extra args", () => {

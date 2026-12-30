@@ -90,6 +90,37 @@ class BookingRulesTest {
     }
 
     @Test
+    fun aFreeSlotPastTheLimitCanBeLinedUpDespiteItsButton() {
+        val group = TimeslotGroup(1, GroupStatus.Bookable, canBook = true, canCancel = false)
+        val ts = slot("2026-11-01T06:00:00.000Z", groups = arrayOf(group))
+        assertFalse(group.canCallDibs(ts, now))
+        val marked = ts.markedPastLimit(now)
+        assertEquals(1, marked.freePastLimitGroups(emptySet(), now).size)
+        // Still bookable by the rules, so dibs being off changes nothing.
+        assertEquals(null, marked.groups[0].restriction(marked, now))
+    }
+
+    @Test
+    fun theLimitReachesNeitherAHeldNorARunningSlot() {
+        val free = TimeslotGroup(1, GroupStatus.Bookable, canBook = true, canCancel = false)
+        val own = TimeslotGroup(2, GroupStatus.Own, canBook = false, canCancel = true)
+        assertFalse(slot("2026-11-01T06:00:00.000Z", groups = arrayOf(free, own)).markedPastLimit(now).groups[0].isFreePastLimit)
+        assertFalse(slot("2026-10-31T11:00:00Z", groups = arrayOf(free)).markedPastLimit(now).groups[0].isFreePastLimit)
+    }
+
+    @Test
+    fun theLimitIsTheMaximumOrAStandingRefusal() {
+        val a = Instant.ofEpochSecond(1)
+        val b = Instant.ofEpochSecond(2)
+        assertTrue(BookingRules.isAtSessionLimit(setOf(a, b), 2, null))
+        assertFalse(BookingRules.isAtSessionLimit(setOf(a), 2, null))
+        assertTrue(BookingRules.isAtSessionLimit(setOf(a, b), null, setOf(a)))
+        // One of them started or was cancelled: there is room again.
+        assertFalse(BookingRules.isAtSessionLimit(setOf(b), null, setOf(a, b)))
+        assertFalse(BookingRules.isAtSessionLimit(setOf(a, b), null, null))
+    }
+
+    @Test
     fun anUnreadableStartNeverBlocksABooking() {
         val ts = slot("not a date")
         assertFalse(ts.hasStarted(now))

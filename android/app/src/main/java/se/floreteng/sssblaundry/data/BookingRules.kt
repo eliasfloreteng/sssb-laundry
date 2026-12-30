@@ -9,6 +9,8 @@ import java.time.Instant
  * blocks whatever they rule out, and follows the button rather than the clock for a
  * free session that is already under way. The per-room session quota in [LaundryRooms] only
  * warns: a booking Aptus has already released must never stop the user booking.
+ * With dibs on, a free timeslot past the limit is offered as a dibs instead, which is
+ * safe even when the count is wrong: the server first tries to book it.
  */
 object BookingRules {
     /** Aptus's own cap on groups in one booking action. */
@@ -22,6 +24,15 @@ object BookingRules {
 
     /** How long past the end of a session a timer is still worth offering. */
     const val TIMER_OFFER_WINDOW_SECONDS = 30L * 60
+
+    /**
+     * Whether one more session is more than the user may hold. Aptus shows this
+     * nowhere — every free timeslot keeps its book button — so it is either the
+     * room's published maximum, or a refusal that still stands because every
+     * session held at the time is still ahead.
+     */
+    fun isAtSessionLimit(ahead: Set<Instant>, maximum: Int?, refusedWith: Set<Instant>?): Boolean =
+        (maximum != null && ahead.size >= maximum) || (refusedWith != null && ahead.containsAll(refusedWith))
 }
 
 /** Why one group of one timeslot can't be booked or released right now. */
@@ -63,8 +74,22 @@ fun TimeslotGroup.restriction(timeslot: Timeslot, now: Instant = Instant.now()):
     }
 }
 
-/** Free for everyone else, but Aptus offers this user no book button — their session limit. */
-val TimeslotGroup.isFreePastLimit: Boolean get() = status == GroupStatus.Bookable && !canBook
+/**
+ * Free for everyone else, but past the user's session limit. Being in line for a
+ * free group says so by itself: the server books it otherwise.
+ */
+val TimeslotGroup.isFreePastLimit: Boolean
+    get() = status == GroupStatus.Bookable && (pastLimit || hasDibs || !canBook)
+
+/**
+ * The timeslot as someone at their session limit sees it. One already under way is
+ * no future session, and another group of a timeslot the user holds is the same
+ * session, so the limit reaches neither.
+ */
+fun Timeslot.markedPastLimit(now: Instant = Instant.now()): Timeslot {
+    if (hasStarted(now) || groups.any { it.status == GroupStatus.Own }) return this
+    return copy(groups = groups.map { if (it.status == GroupStatus.Bookable) it.copy(pastLimit = true) else it })
+}
 
 /**
  * Not the user's to book yet and not started, so the server can still book it for

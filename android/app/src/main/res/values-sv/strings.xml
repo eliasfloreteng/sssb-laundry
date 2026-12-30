@@ -164,7 +164,7 @@
     <string name="set_address_footer">Ange din adress för att se SSSB:s regler för din tvättstuga.</string>
     <string name="dibs">Pax</string>
     <string name="priority">Prioritet</string>
-    <string name="dibs_footer">Säg pax på en upptagen tid så bokas den åt dig om den blir ledig. Rangordna dina pax och bokningar för att släppa en bokning till förmån för ett pax du hellre vill ha. Stänger du av lämnar du alla köer du står i.</string>
+    <string name="dibs_footer">Säg pax på en upptagen tid, eller på en ledig när du redan har max antal bokningar, så bokas den åt dig så fort det går. Rangordna dina pax och bokningar för att släppa en bokning till förmån för ett pax du hellre vill ha. Stänger du av lämnar du alla köer du står i.</string>
     <string name="feedback_footer">Något som är trasigt, saknas eller är förvirrande? Det går direkt till utvecklaren.</string>
     <string name="street_address">Gatuadress</string>
     <string name="no_rules_shown">Inga regler visas</string>

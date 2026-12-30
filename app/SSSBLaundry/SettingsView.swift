@@ -231,7 +231,7 @@ struct SettingsView: View {
         } header: {
             Text("Dibs")
         } footer: {
-            Text("Call dibs on a taken timeslot and it’s booked for you if it frees up. Rank your dibs and bookings to have a booking given up for a dibs you want more. Turning this off leaves every line you’re in.")
+            Text("Call dibs on a timeslot that’s taken, or a free one past your session limit, and it’s booked for you as soon as it can be. Rank your dibs and bookings to have a booking given up for a dibs you want more. Turning this off leaves every line you’re in.")
         }
         // On the section: the list already owns the sign-out alert, and a
         // second one on the same view is silently dropped.

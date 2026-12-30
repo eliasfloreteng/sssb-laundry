@@ -1233,19 +1233,19 @@
         }
       }
     },
-    "Call dibs on a taken timeslot and it’s booked for you if it frees up. Rank your dibs and bookings to have a booking given up for a dibs you want more. Turning this off leaves every line you’re in." : {
+    "Call dibs on a timeslot that’s taken, or a free one past your session limit, and it’s booked for you as soon as it can be. Rank your dibs and bookings to have a booking given up for a dibs you want more. Turning this off leaves every line you’re in." : {
       "comment" : "Settings footer explaining dibs and what turning it off does",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Call dibs on a taken timeslot and it’s booked for you if it frees up. Rank your dibs and bookings to have a booking given up for a dibs you want more. Turning this off leaves every line you’re in."
+            "value" : "Call dibs on a timeslot that’s taken, or a free one past your session limit, and it’s booked for you as soon as it can be. Rank your dibs and bookings to have a booking given up for a dibs you want more. Turning this off leaves every line you’re in."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Säg pax på en upptagen tid så bokas den åt dig om den blir ledig. Rangordna dina pax och bokningar för att släppa en bokning till förmån för ett pax du hellre vill ha. Stänger du av lämnar du alla köer du står i."
+            "value" : "Säg pax på en upptagen tid, eller på en ledig när du redan har max antal bokningar, så bokas den åt dig så fort det går. Rangordna dina pax och bokningar för att släppa en bokning till förmån för ett pax du hellre vill ha. Stänger du av lämnar du alla köer du står i."
           }
         }
       }

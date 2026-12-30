@@ -22,7 +22,10 @@ import Foundation
 /// off a web page, counted against a week list that may be minutes old and
 /// against bookings Aptus may already have auto-released. The app says what it
 /// counts and lets Aptus have the last word — a booking that no longer exists
-/// upstream must never be what stops the user booking again.
+/// upstream must never be what stops the user booking again. With dibs on, a
+/// free timeslot past the limit is offered as a dibs instead of a booking. That
+/// is safe even when the count is wrong: the server first tries to book it, and
+/// only lines the user up when Aptus says no.
 enum BookingRules {
     /// The rules SSSB publishes for every resident, from
     /// <https://www.sssb.se/en/book-a-laundry-room/>, shortened but not
@@ -56,6 +59,18 @@ enum BookingRules {
                 comment: "Booking rule shown on the sign-in screen"
             )
         ]
+    }
+}
+
+extension BookingRules {
+    /// Whether one more session is more than the user may hold. Aptus shows
+    /// this nowhere — every free timeslot keeps its book button — so it is
+    /// either the room's published maximum, or a refusal that still stands
+    /// because every session held at the time is still ahead.
+    static func isAtSessionLimit(ahead: Set<Date>, maximum: Int?, refusedWith: Set<Date>?) -> Bool {
+        if let maximum, ahead.count >= maximum { return true }
+        guard let refusedWith else { return false }
+        return refusedWith.isSubset(of: ahead)
     }
 }
 
@@ -130,16 +145,27 @@ extension TimeslotGroup {
         return status == .unavailable || isFreePastLimit
     }
 
-    /// Free for everyone else, but Aptus offers the user no book button —
-    /// their session limit. Past the booking window Aptus shows slots as
-    /// taken rather than like this, so this is the limit and nothing else.
+    /// Free for everyone else, but past the user's session limit. Being in line
+    /// for a free group says so by itself: the server books it otherwise.
     var isFreePastLimit: Bool {
-        status == .bookable && !canBook
+        status == .bookable && (pastLimit || hasDibs || !canBook)
     }
 }
 
 extension Timeslot {
     var startDate: Date? { LaundryStore.parseISO8601(startAt) }
+
+    /// The timeslot as someone at their session limit sees it. One already
+    /// under way is no future session, and another group of a timeslot the user
+    /// holds is the same session, so the limit reaches neither.
+    func markedPastLimit(asOf now: Date = Date()) -> Timeslot {
+        guard !hasStarted(asOf: now), !groups.contains(where: { $0.status == .own }) else { return self }
+        var marked = self
+        for index in marked.groups.indices where marked.groups[index].status == .bookable {
+            marked.groups[index].pastLimit = true
+        }
+        return marked
+    }
 
     /// Visible groups the user could join the line for and is not in yet.
     func dibsableGroups(hidden: Set<Int>, asOf now: Date = Date()) -> [TimeslotGroup] {

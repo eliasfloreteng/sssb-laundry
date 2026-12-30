@@ -126,12 +126,20 @@ describe("demo object number", () => {
         canCancel: true
       });
 
-      // With the seeded booking tomorrow, that is the limit: free slots lose their book button.
+      // With the seeded booking tomorrow, that is the limit: free slots keep their book button, and booking is refused.
       expect(DEMO_SESSION_LIMIT).toBe(2);
       const atLimit = at((await week("2026-11-09")).timeslots, second.localDate, second.startTime);
-      expect(atLimit.groups[0]).toMatchObject({ status: "bookable", canBook: false });
+      expect(atLimit.groups[0]).toMatchObject({ status: "bookable", canBook: true });
       const refused = await request("POST", `/timeslots/${second.id}/book`, { groupIds: [901] });
-      expect(refused.json()).toMatchObject({ overallStatus: "failed", results: [{ status: "not_bookable" }] });
+      expect(refused.json()).toMatchObject({ overallStatus: "failed", results: [{ status: "failed", error: { code: "BOOKING_LIMIT" } }] });
+
+      // Dibs lines it up instead.
+      const waiting = await request("POST", `/timeslots/${second.id}/dibs`, { groupIds: [901] });
+      expect(waiting.json<object>()).toEqual({ timeslotId: second.id, groupIds: [901] });
+      expect(at((await week("2026-11-09")).timeslots, second.localDate, second.startTime).groups[0]).toMatchObject({
+        status: "bookable",
+        dibs: true
+      });
 
       const cancelled = await request("POST", `/timeslots/${first.id}/cancel`, { groupIds: [901, 902] });
       expect(cancelled.json()).toMatchObject({ overallStatus: "success", results: [{ status: "cancelled" }, { status: "cancelled" }] });
@@ -197,7 +205,12 @@ describe("demo object number", () => {
       expect(at(listed, b.localDate, b.startTime).groups[0].dibs).toBeUndefined();
 
       const free = freeSlots(listed)[0];
-      expect((await request("POST", `/timeslots/${free.id}/dibs`, { groupIds: [901] })).json().error.code).toBe("NOT_TAKEN");
+      // Free, and room for it: booked rather than waited for.
+      expect((await request("POST", `/timeslots/${free.id}/dibs`, { groupIds: [901] })).json<object>()).toEqual({
+        timeslotId: free.id,
+        groupIds: []
+      });
+      expect(at((await week("2026-11-09")).timeslots, free.localDate, free.startTime).groups[0].status).toBe("own");
 
       expect((await request("PUT", "/dibs/priority", { timeslotIds: [b.id, tomorrow.id, a.id] })).statusCode).toBe(200);
       listed = (await week("2026-11-09")).timeslots;

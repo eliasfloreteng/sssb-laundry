@@ -124,9 +124,9 @@ describe("calling dibs", () => {
     expect(annotated.timeslots[0]!.groups.find((g) => g.groupId === 163)!.dibs).toBeUndefined();
   });
 
-  it("refuses a free slot", async () => {
+  it("refuses a slot the user already holds", async () => {
     const slot = futureSlot();
-    const { dibs } = setup({ listing: () => week(slot, "bookable") });
+    const { dibs } = setup({ listing: () => week(slot, "own") });
     const error = await dibs.call(ALICE, slot.id, [162], null).catch((e: AppError) => e);
     expect((error as AppError).code).toBe("NOT_TAKEN");
   });
@@ -283,7 +283,8 @@ describe("dibs_won payload", () => {
 
 /**
  * A tiny Aptus: who holds which group of which slot, with a one-session limit
- * per object id, and every listing drawn from the viewer's side of it.
+ * per object id, and every listing drawn from the viewer's side of it. As live,
+ * the limit shows nowhere in the listing: it only refuses the booking.
  */
 function world(slots: { startAt: string; endAt: string }[]) {
   const holders = new Map<string, string>();
@@ -299,7 +300,7 @@ function world(slots: { startAt: string; endAt: string }[]) {
       groups: [162, 163].map((groupId) => {
         const holder = holders.get(key(slot.startAt, groupId));
         const status: GroupSlotStatus = !holder ? "bookable" : holder === viewer ? "own" : "unavailable";
-        return { groupId, status, canBook: status === "bookable" && sessions(viewer) < 1, canCancel: status === "own" };
+        return { groupId, status, canBook: status === "bookable", canCancel: status === "own" };
       })
     }))
   });
@@ -313,7 +314,10 @@ function world(slots: { startAt: string; endAt: string }[]) {
         const holder = holders.get(key(startAt, groupId));
         if (holder === objectId) return { groupId, status: "already_booked" };
         const inSlot = [...holders].some(([k, h]) => h === objectId && k.startsWith(`${startAt}#`));
-        if (holder || (!inSlot && sessions(objectId) >= 1)) return { groupId, status: "not_bookable" };
+        if (holder) return { groupId, status: "not_bookable" };
+        if (!inSlot && sessions(objectId) >= 1) {
+          return { groupId, status: "failed", error: { code: "BOOKING_LIMIT", message: "Max antal framtida bokningar överskridet." } };
+        }
         holders.set(key(startAt, groupId), objectId);
         return { groupId, status: "booked" };
       });
@@ -352,9 +356,18 @@ function world(slots: { startAt: string; endAt: string }[]) {
     pushVersion: PUSH_VERSION
   });
 
-  const hold = (objectId: string, startAt: string, groupId = 162) => holders.set(key(startAt, groupId), objectId);
+  // Holding and letting go behind the server's back, with what its poll would have noted of it.
+  const hold = (objectId: string, startAt: string, groupId = 162) => {
+    holders.set(key(startAt, groupId), objectId);
+    const endAt = slots.find((s) => s.startAt === startAt)!.endAt;
+    store.insertBooking({ objectId, startAt, endAt, groupId, groupName: null, location: null, originToken: null, announcedAt: 1 });
+  };
   const holder = (startAt: string, groupId = 162) => holders.get(key(startAt, groupId));
-  const free = (startAt: string, groupId = 162) => holders.delete(key(startAt, groupId));
+  const free = (startAt: string, groupId = 162) => {
+    const objectId = holders.get(key(startAt, groupId));
+    if (objectId) store.deleteBooking(objectId, startAt, groupId);
+    holders.delete(key(startAt, groupId));
+  };
   return { store, dibs, sent, calls, hold, holder, free };
 }
 
@@ -516,10 +529,50 @@ describe("a dibs right after the user's own booking", () => {
     expect(w.holder(next.startAt)).toBe(ALICE);
   });
 
-  it("still refuses a free slot the user could book right now", async () => {
+  it("books a free slot on the spot when the user has room for it", async () => {
     const w = world([first, next]);
-    const error = await w.dibs.call(ALICE, next.id, [162], null).catch((e: AppError) => e);
-    expect((error as AppError).code).toBe("NOT_TAKEN");
+    expect(await w.dibs.call(ALICE, next.id, [162], TOKEN_A)).toEqual([]);
+    expect(w.holder(next.startAt)).toBe(ALICE);
+    expect(w.store.openDibs()).toHaveLength(0);
+    expect(w.store.knownBookings(ALICE).map((b) => b.startAt)).toEqual([next.startAt]);
+  });
+
+  it("asks Aptus once while nothing about the user's bookings has changed", async () => {
+    const w = world([first, next]);
+    w.hold(ALICE, first.startAt);
+    await w.dibs.call(ALICE, next.id, [162, 163], null);
+    for (let i = 0; i < 5; i += 1) await w.dibs.sweep("ahead");
+    // One to call the dibs, one on the first sweep.
+    expect(w.calls.filter((c) => c.startsWith("book"))).toHaveLength(2);
+  });
+
+  it("gives the session that frees up to the dibs wanted most, not the oldest", async () => {
+    const later = futureSlot(54);
+    const w = world([first, next, later]);
+    w.hold(ALICE, first.startAt);
+    await w.dibs.call(ALICE, next.id, [162], null);
+    await w.dibs.call(ALICE, later.id, [162], null);
+    w.dibs.setPriority(ALICE, [first.id, later.id, next.id]);
+
+    w.free(first.startAt);
+    await w.dibs.sweep("ahead");
+    expect(w.holder(later.startAt)).toBe(ALICE);
+    expect(w.holder(next.startAt)).toBeUndefined();
+    expect(w.store.openDibs().map((d) => d.startAt)).toEqual([next.startAt]);
+  });
+
+  it("gives nothing up when somebody else got there first", async () => {
+    const w = world([first, next]);
+    w.hold(ALICE, first.startAt);
+    w.hold(BOB, next.startAt);
+    await w.dibs.call(ALICE, next.id, [162], null);
+    w.dibs.setPriority(ALICE, [next.id, first.id]);
+
+    // Released through the app, and taken again before Alice's turn.
+    w.dibs.onReleased(next.startAt, next.endAt, [162]);
+    await settle();
+    expect(w.calls.some((c) => c.startsWith("cancel"))).toBe(false);
+    expect(w.holder(first.startAt)).toBe(ALICE);
   });
 
   it("swaps a free slot ranked above a booking in at once", async () => {

@@ -120,7 +120,7 @@ fun BookingSheet(
     val hasDibsChanges = toCallDibs.isNotEmpty() || toDropDibs.isNotEmpty()
     val toBook = (selection - ownIds).filter { id ->
         val group = visible.firstOrNull { it.groupId == id } ?: return@filter false
-        group.status == GroupStatus.Bookable && group.restriction(current, now) == null
+        group.status == GroupStatus.Bookable && group.restriction(current, now) == null && !isDibsable(group)
     }.sorted()
     // A booking whose slot started while the sheet sat open drops out here.
     val toCancel = (ownIds - selection).filter { id ->
@@ -206,7 +206,8 @@ fun BookingSheet(
         if (add.isEmpty()) {
             return Receipt(true, res.getString(R.string.receipt_left_line_title), res.getString(R.string.receipt_left_line_body, names(remove)))
         }
-        val free = current.groups.filter { it.groupId in add }.all { it.isFreePastLimit }
+        // Read back rather than from `current`, which is the timeslot as it was when this was submitted.
+        val free = vm.timeslot(timeslotId)?.groups.orEmpty().filter { it.groupId in add }.all { it.isFreePastLimit }
         val base = res.getString(if (free) R.string.receipt_dibs_free_body else R.string.receipt_dibs_taken_body, names(add))
         // The booking happens either way; only hearing about it needs notifications.
         val hint = res.getString(if (settings.notificationsEnabled) R.string.receipt_dibs_notified else R.string.receipt_dibs_notify_off)
@@ -239,7 +240,11 @@ fun BookingSheet(
                             return@launch
                         }
                         DibsOutcome.Success -> if (!booked) {
-                            receipt = dibsReceipt(add, remove)
+                            // There was room for it after all, so the server booked it.
+                            val nowOwn = vm.timeslot(timeslotId)?.groups.orEmpty()
+                                .filter { it.groupId in add && it.status == GroupStatus.Own }
+                                .map { it.groupId }
+                            receipt = if (nowOwn.isEmpty()) dibsReceipt(add, remove) else successReceipt(nowOwn, emptyList())
                             return@launch
                         }
                     }
@@ -340,7 +345,8 @@ fun BookingSheet(
                     }
                 }
 
-                if (receipt == null && dibsableIds.isNotEmpty() && dibsIds.isEmpty()) {
+                // After a refusal too: running into the limit is when dibs is news.
+                if (receipt?.success != true && dibsableIds.isNotEmpty() && dibsIds.isEmpty()) {
                     val allFree = visible.filter { it.groupId in dibsableIds }.all { it.isFreePastLimit }
                     Hint(stringResource(if (allFree) R.string.hint_dibs_free else R.string.hint_dibs_taken))
                 }

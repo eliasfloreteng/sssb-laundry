@@ -2,6 +2,7 @@ package se.floreteng.sssblaundry.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -72,6 +73,11 @@ data class TimeslotGroup(
     val dibs: Boolean? = null,
     /** Their place in that line, 1 being next. */
     val dibsQueue: Int? = null,
+    /**
+     * Free, but one session more than the user may hold. Never sent by the
+     * server: the view model sets it, see [BookingRules.isAtSessionLimit].
+     */
+    @Transient val pastLimit: Boolean = false,
 ) {
     val hasDibs: Boolean get() = dibs == true
 }

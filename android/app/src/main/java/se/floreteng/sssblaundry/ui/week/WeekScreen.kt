@@ -81,6 +81,7 @@ import se.floreteng.sssblaundry.data.dayAndTime
 import se.floreteng.sssblaundry.data.dibsableGroups
 import se.floreteng.sssblaundry.data.hasDibs
 import se.floreteng.sssblaundry.data.hasOwnGroup
+import se.floreteng.sssblaundry.data.isFreePastLimit
 import se.floreteng.sssblaundry.data.visibleGroups
 import se.floreteng.sssblaundry.ui.DibsOutcome
 import se.floreteng.sssblaundry.ui.EmptyReason
@@ -511,7 +512,8 @@ private fun RowMenu(
     val hidden = settings.hiddenGroups
     val actionable = timeslot.actionableGroups(hidden, vm.now)
     val named = timeslot.visibleGroups(hidden).size > 1
-    val bookable = actionable.filter { it.status == GroupStatus.Bookable }
+    // Past the session limit booking would only be refused; dibs, further down, is what works.
+    val bookable = actionable.filter { it.status == GroupStatus.Bookable && !(settings.dibsEnabled && it.isFreePastLimit) }
     val cancellable = actionable.filter { it.status == GroupStatus.Own }
     val dibsGroups = timeslot.visibleGroups(hidden).filter { it.hasDibs }
 

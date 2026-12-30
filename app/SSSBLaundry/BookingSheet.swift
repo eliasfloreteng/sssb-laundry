@@ -240,6 +240,8 @@ struct BookingSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        // The list above gives way at half height, not the explanation.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func notice(_ feedback: ActionFeedback) -> some View {

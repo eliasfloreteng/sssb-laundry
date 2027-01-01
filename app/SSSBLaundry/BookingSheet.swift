@@ -14,6 +14,7 @@ struct BookingSheet: View {
     @AppStorage(NotificationSetting.enabledKey) private var notificationsEnabled: Bool = NotificationSetting.defaultEnabled
     @AppStorage(DibsSetting.enabledKey) private var dibsEnabled: Bool = DibsSetting.defaultEnabled
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var selection: Set<Int> = []
     @State private var submitting = false
@@ -240,8 +241,9 @@ struct BookingSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        // The list above gives way at half height, not the explanation.
-        .fixedSize(horizontal: false, vertical: true)
+        // The list above gives way at half height, not the explanation. At the
+        // accessibility sizes a refusal alone would fill the sheet.
+        .fixedSize(horizontal: false, vertical: !dynamicTypeSize.isAccessibilitySize)
     }
 
     private func notice(_ feedback: ActionFeedback) -> some View {
